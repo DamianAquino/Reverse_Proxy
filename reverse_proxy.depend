@@ -1,0 +1,27 @@
+# depslib dependency file v1.0
+1796252409 source:/home/haster/Escritorio/Server/reverse_proxy/functions.c
+	"net.h"
+
+1796260017 /home/haster/Escritorio/Server/reverse_proxy/net.h
+	<stdio.h>
+	<stdlib.h>
+	<unistd.h>
+	<pthread.h>
+	<arpa/inet.h>
+	<sys/select.h>
+	<netinet/in.h>
+
+1796259919 source:/home/haster/Escritorio/Server/reverse_proxy/net.c
+	"net.h"
+	"utils.h"
+
+1796257727 /home/haster/Escritorio/Server/reverse_proxy/utils.h
+	<stdio.h>
+	<string.h>
+	<pthread.h>
+	"net.h"
+
+1795826466 source:/home/haster/Escritorio/Server/reverse_proxy/utils.c
+	"net.h"
+	"utils.h"
+
