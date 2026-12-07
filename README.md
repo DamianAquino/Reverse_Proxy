@@ -1,1 +1,1 @@
-Proxy inverso. Codigo base en C. Protocolos soportados: HTTP, TLS, SHH.
+Proxy inverso. Codigo base en C. Protocolos soportados: HTTP, TLS, SSH.
