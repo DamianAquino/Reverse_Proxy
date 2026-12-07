@@ -1,25 +1,7 @@
 #include "net.h"
 #include "utils.h"
 
-protocol_t detect_protocol(const unsigned char *buffer, ssize_t len)
-{
-    if (len < 3) { return PROTO_UNKNOWN; }
-
-    if (buffer[0] == 0x16 && buffer[1] == 0x03) { return PROTO_TLS; }
-
-    if (len >= 3 && memcmp(buffer, "SSH", 4) == 0) { return PROTO_SSH; }
-
-    if (len >= 4 && (
-        memcmp(buffer, "GET ",  4) == 0 ||
-        memcmp(buffer, "POST ", 5) == 0 ||
-        memcmp(buffer, "HEAD ", 5) == 0 ||
-        memcmp(buffer, "PUT ",  4) == 0)) {
-        return PROTO_HTTP;
-    }
-    return PROTO_UNKNOWN;
-}
-
-void init_backend(int proxy_fd, conn_list_t* conn_list)
+void init_backend(conn_list_t* conn_list, int proxy_fd)
 {
     unsigned char server_id = 100;
     int fd;
@@ -57,75 +39,134 @@ int connect_server(backend_t* server)
     return fd;
 }
 
-int init_network(conn_t* server, const char* ip, int port)
+int listenTcp(TcpListener* tcpListener)
 {
     int opt = 1;
-    server -> fd = socket(AF_INET, SOCK_STREAM, 0);
-    server -> address.sin_family      = AF_INET;
-    server -> address.sin_addr.s_addr = inet_addr(ip); ///address.sin_addr.s_addr = INADDR_ANY;  // Aceptar conexiones de cualquier Interfaz
-    server -> address.sin_port        = htons(port);
-    setsockopt(server -> fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    setsockopt(server -> fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
+    struct sockaddr_in address = {0};
+    tcpListener -> fd = socket(AF_INET, SOCK_STREAM, 0);
+    address.sin_family      = AF_INET;
+    address.sin_addr.s_addr = inet_addr(tcpListener -> ip); ///address.sin_addr.s_addr = INADDR_ANY;  // Aceptar conexiones de cualquier Interfaz
+    address.sin_port        = htons(tcpListener -> port);
+    setsockopt(tcpListener -> fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    setsockopt(tcpListener -> fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
 
-    bind(server -> fd, (struct sockaddr *)&server -> address, sizeof(server -> address));
-    listen(server -> fd, MAX_CLIENTS);
+    bind(tcpListener -> fd, (struct sockaddr *)&address, sizeof(address));
+    listen(tcpListener -> fd, MAX_CLIENTS);
 
     char message[LEN_MAX_LOG + 1];
-    snprintf(message, LEN_MAX_LOG, "Server start port: %d", port);
+    snprintf(message, LEN_MAX_LOG, "Server start port: %d", tcpListener -> port);
     log_message(LOG_INFO, message);
 
     return 0;
 }
 
-int set_conn(conn_t* net_session, conn_list_t* conn_list)
+int set_conn(conn_list_t* conn_list, proxy_t* net_session)
 {
     if(conn_list -> session_count >= MAX_CLIENTS)
         return 1;
 
-    conn_list -> session_count ++;
-
-    int  it = 0;
+    int  it      = 0;
     bool seteado = false;
 
     while(!seteado && it < MAX_CLIENTS)
     {
-        if(conn_list -> list[it].fd == STATE_CLOSE)
+        if(conn_list -> list[it].conn.state == STATE_CLOSE)
         {
             conn_list -> list[it] = *net_session;
-            conn_list -> list[it].state = STATE_PENDING;
+            conn_list -> list[it].conn.state = STATE_PENDING;
             seteado = true;
         }
         else { it ++; }
     }
-    pthread_mutex_init(&(net_session -> mutex), NULL);
+    conn_list -> session_count ++;
 
-    /// log
     char message[LEN_MAX_LOG + 1];
+    struct sockaddr_in address;
+    /// Get ip
     char ip[INET_ADDRSTRLEN];
-    inet_ntop(AF_INET, &(net_session -> address.sin_addr), ip, sizeof(ip));
-    snprintf(message, LEN_MAX_LOG, "Connection start: %s : %u", ip, (unsigned int)ntohs(net_session -> address.sin_port));
+    get_remote_address(net_session -> client_fd, &address);
+    inet_ntop(AF_INET, &address.sin_addr, ip, sizeof(ip));
+    /// Log
+    snprintf(message, LEN_MAX_LOG, "Connection start: %s : %u", ip, (unsigned int)ntohs(address.sin_port));
     log_message(LOG_INFO, message);
 
     return 0;
 }
 
-void set_fds(int fd_acceptor, conn_list_t* conn_list)
+void set_fds(conn_list_t* conn_list, int fd_acceptor)
 {
     FD_ZERO(&(conn_list -> readfds));
     FD_SET(fd_acceptor, &(conn_list -> readfds));
     for(int i = 0; i < conn_list -> session_count; i ++)
-        FD_SET(conn_list -> list[i].fd, &(conn_list -> readfds));
+    {
+        proxy_t proxy = conn_list -> list[i];
+        FD_SET(proxy.client_fd, &(conn_list -> readfds));
+        FD_SET(proxy.server_fd, &(conn_list -> readfds));
+    }
 }
 
-void close_connection(fd_set* readfds, conn_t* conn)
+void close_connection(conn_list_t* conn_list, proxy_t* proxy)
 {
-    pthread_mutex_lock(&(conn -> mutex));
-    close(conn -> fd);
-    FD_CLR(conn -> fd, readfds);
-    conn -> state = STATE_CLOSE;
-    pthread_mutex_unlock(&(conn -> mutex));
+    close (proxy -> client_fd);
+    close (proxy -> server_fd);
+    FD_CLR(proxy -> client_fd, &(conn_list -> readfds));
+    FD_CLR(proxy -> server_fd, &(conn_list -> readfds));
+    proxy -> conn.state = STATE_CLOSE;
+    conn_list -> session_count --;
+
+    struct sockaddr_in address;
+    /// Get ip's
+    char server_ip[INET_ADDRSTRLEN];
+    char client_ip[INET_ADDRSTRLEN];
+    get_remote_address(proxy -> client_fd, &address);
+    inet_ntop(AF_INET, &address.sin_addr, client_ip, sizeof(client_ip));
+    get_remote_address(proxy -> server_fd, &address);
+    inet_ntop(AF_INET, &address.sin_addr, server_ip, sizeof(server_ip));
+    /// Log
     char message[LEN_MAX_LOG + 1];
-    snprintf(message, LEN_MAX_LOG, "client disconnected %s", inet_ntoa(conn -> address.sin_addr));
+    snprintf(message, LEN_MAX_LOG, "closed connection %s -> %s", client_ip, server_ip);
+    log_message(LOG_INFO, message);
+}
+
+ssize_t recv_avaliable(int fd, unsigned char* buffer, size_t size, uint16_t flag)
+{
+    size_t total_bytes = 0;
+
+    while(total_bytes < size)
+    {
+        ssize_t bytes_read = recv(fd, buffer + total_bytes, size - total_bytes, flag);
+
+        /// Conexion cerrada
+        if(bytes_read == 0) { return (ssize_t)bytes_read; }
+        if(bytes_read < 0)
+        {
+            /// Interrupcion del sistema operativo
+            if(errno == EINTR) { continue; }
+            /// Sin mas datos que leer
+            if(errno == EAGAIN || errno == EWOULDBLOCK) { return (ssize_t)total_bytes; }
+            /// Error desconocido
+            return -1;
+        }
+        total_bytes += (size_t)bytes_read;
+    }
+    return (ssize_t)total_bytes;
+}
+
+protocol_t detect_protocol(const unsigned char *buffer, ssize_t len)
+{
+    if (len < 3) { return PROTO_UNKNOWN; }
+
+    if (buffer[0] == 0x16 && buffer[1] == 0x03) { return PROTO_TLS; }
+
+    if (len >= 3 && memcmp(buffer, "SSH-", 4) == 0) { return PROTO_SSH; }
+
+    if (len >= 4 && (
+        memcmp(buffer, "GET ",  4) == 0 ||
+        memcmp(buffer, "POST ", 5) == 0 ||
+        memcmp(buffer, "HEAD ", 5) == 0 ||
+        memcmp(buffer, "PUT ",  4) == 0)) { return PROTO_HTTP; }
+
+    return PROTO_UNKNOWN;
 }
 
 

@@ -19,10 +19,11 @@ typedef enum {
     LOG_DEBUG       ///         3
 } log_t;
 
-void log_message (log_t, const char *);
-void set_protocol(char* token, backend_t* backend);
-int  load_config (const char*, conn_list_t*);
+int  load_config       (const char*, conn_list_t*);
+void log_message       (log_t, const char *);
+void set_protocol      (char*, backend_t*);
+void get_remote_address(int fd, struct sockaddr_in* addr);
 
-backend_t get_server(conn_t*, conn_list_t*);
+backend_t get_server(protocol_t, conn_list_t*);
 
 #endif // UTILS_H_INCLUDED

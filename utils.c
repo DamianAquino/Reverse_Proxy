@@ -3,6 +3,47 @@
 
 static pthread_mutex_t log_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+int load_config(const char* filename, conn_list_t* conn_list)
+{
+    FILE* file = fopen(filename, "r");
+    if(!file)
+    {
+        log_message(LOG_ERROR, "Err config file.");
+        return -1;
+    }
+
+    memset(conn_list, 0, sizeof(conn_list_t));
+    int   server_count = 0;
+    char  regla[LEN_MAX_LINEA];
+    char* token;
+
+    while(server_count < MAX_SERVERS && fgets(regla, LEN_MAX_LINEA, file))
+    {
+        backend_t server = {0};
+        /// Cargar protocol
+        token = strtok(regla, " \t\r\n");
+        if(token == NULL || token[0] == '#') continue;
+        set_protocol(token, &server);
+        /// Cargar backend_ip
+        token = strtok(NULL, " \t\r\n");
+        if(token == NULL) continue;
+        strcpy(server.backend_ip, token);
+        /// Cargar backend_port
+        token = strtok(NULL, " \t\r\n");
+        if(token == NULL) continue;
+        server.backend_port = atoi(token);
+        /// Cargar agent_port
+        token = strtok(NULL, " \t\r\n");
+        if(token == NULL) continue;
+        server.agent_port = atoi(token);
+
+        conn_list -> servers[server_count] = server;
+        server_count ++;
+    }
+    fclose(file);
+    return server_count;
+}
+
 void log_message(log_t level, const char *mensaje)
 {
     const char *niveles[] = {
@@ -49,50 +90,30 @@ void set_protocol(char* token, backend_t* backend)
         backend -> protocol = PROTO_SSH;
 }
 
-int load_config(const char* filename, conn_list_t* conn_list)
+void get_remote_address(int fd, struct sockaddr_in* addr)
 {
-    FILE* file = fopen(filename, "r");
-    if(!file)
+    socklen_t addr_len = sizeof(*addr);
+
+    if (getpeername(fd, (struct sockaddr *)addr, &addr_len) == -1)
     {
-        log_message(LOG_ERROR, "Err config file.");
-        return -1;
+        perror("getpeername");
+        return;
     }
+    char ip[INET_ADDRSTRLEN];
 
-    memset(conn_list, 0, sizeof(conn_list_t));
-    int   server_count = 0;
-    char  regla[LEN_MAX_LINEA];
-    char* token;
-
-    while(server_count < MAX_SERVERS && fgets(regla, LEN_MAX_LINEA, file))
+    if (inet_ntop(AF_INET, &addr->sin_addr, ip, sizeof(ip)) == NULL)
     {
-        backend_t server = {0};
-        /// Cargar protocol
-        token = strtok(regla, " \t\r\n");
-        if(token == NULL || token[0] == '#') continue;
-        set_protocol(token, &server);
-        /// Cargar backend_ip
-        token = strtok(NULL, " \t\r\n");
-        if(token == NULL) continue;
-        strcpy(server.backend_ip, token);
-        /// Cargar backend_port
-        token = strtok(NULL, " \t\r\n");
-        if(token == NULL) continue;
-        server.backend_port = atoi(token);
-        /// Cargar agent_port
-        token = strtok(NULL, " \t\r\n");
-        if(token == NULL) continue;
-        server.agent_port = atoi(token);
-
-        conn_list -> servers[server_count] = server;
-        server_count ++;
+        perror("inet_ntop");
+        return;
     }
-    fclose(file);
-    return server_count;
 }
 
-backend_t get_server(conn_t* conn, conn_list_t* conn_list)
+//Incompleta
+backend_t get_server(protocol_t protocol, conn_list_t* conn_list)
 {
     backend_t backend;
     backend.id = 0;
     return backend;
 }
+
+

@@ -1,6 +1,7 @@
 #ifndef NET_H
 #define NET_H
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,6 +21,13 @@
 #define MAX_LISTEN_PORTS 20
 #define LEN_BUFFER_PROXY 65536
 
+typedef struct {
+    char            ip[INET_ADDRSTRLEN];
+    int             port;
+    int             fd;
+    pthread_mutex_t mutex;
+} TcpListener;
+
 typedef enum {
     PROTO_UNKNOWN,
     PROTO_HTTP,
@@ -34,6 +42,11 @@ typedef enum {
     STATE_PROXYING
 } conn_state_t;
 
+typedef enum {
+    TARGET_CLIENT,
+    TARGET_SERVER
+} Target;
+
 typedef struct {
     unsigned char id;
     protocol_t    protocol;         /// HTTP / TLS / SSH
@@ -47,22 +60,20 @@ typedef struct {
     int                server_id;
     protocol_t         protocol;
     conn_state_t       state;
-    pthread_mutex_t    mutex;
-    struct sockaddr_in address;
 } conn_t;
 
 typedef struct {
-    int client_fd;
-    int server_fd;
-    conn_t* conn;
+    conn_t conn;
+    int    client_fd;
+    int    server_fd;
 } proxy_t;
 
 typedef struct {
-    backend_t   servers[MAX_SERVERS];
-    conn_t      list[MAX_CLIENTS];
-    fd_set      readfds;
-    int         session_count;
-    int         server_count;
+    backend_t servers[MAX_SERVERS];
+    proxy_t   list[MAX_CLIENTS];
+    fd_set    readfds;
+    int       session_count;
+    int       server_count;
 } conn_list_t;
 
 typedef struct {
@@ -71,16 +82,17 @@ typedef struct {
     double ram_usage;
 } metrics_t;
 
-int   connect_server   (backend_t*);
-int   init_network     (conn_t*, const char*, int);
-int   set_conn         (conn_t*, conn_list_t*);
-void  set_fds          (int, conn_list_t*);
-void  init_backend     (int, conn_list_t*);
-void  close_connection (fd_set*, conn_t*);
-void  read_stream      (conn_list_t*);
-void  handler          (conn_t*, conn_list_t*);
-void* worker_loop      (void*);
+int   listenTcp       (TcpListener*);
+int   connect_server  (backend_t*);
+int   set_conn        (conn_list_t*, proxy_t*);
+void  set_fds         (conn_list_t*, int);
+void  init_backend    (conn_list_t*, int);
+void  close_connection(conn_list_t*, proxy_t*);
+void  read_stream     (conn_list_t*);
+void  handler         (conn_list_t*, proxy_t*, Target);
+void* worker_loop     (void*);
 
+ssize_t    recv_avaliable (int, unsigned char*, size_t, uint16_t);
 protocol_t detect_protocol(const unsigned char*, ssize_t);
 
 #endif // NET_H
