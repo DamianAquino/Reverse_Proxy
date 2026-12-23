@@ -2,41 +2,56 @@
 #include "proxy.h"
 #include "utils.h"
 
-void workers_init(Worker workers[], unsigned char cores)
+void workers_init(Worker workers[], backend_list_t* backend_list, unsigned char cores)
 {
-    for(int i = 0; i < cores; i ++)
+    memset(workers, 0, sizeof(Worker) * cores);
+    for (int i = 0; i < cores; i++)
     {
-        workers[i].id = i;
-        if(pipe(workers[i].pipe) < 0) { exit(EXIT_FAILURE); }
-        pthread_create(&workers[i].thread, NULL, worker_loop, &workers[i]);
+        workers[i].id = i + 1;
+        workers[i].backend_list = backend_list;
+
+        if (pipe(workers[i].pipe) < 0)
+        {
+            log_message(LOG_ERROR, "pipe");
+            exit(EXIT_FAILURE);
+        }
+        if (pthread_create(&workers[i].thread, NULL, worker_loop, &workers[i]) != 0)
+        {
+            log_message(LOG_ERROR, "pthread_create");
+            exit(EXIT_FAILURE);
+        }
     }
 }
 
 void* worker_loop(void* arg)
 {
-    Worker  worker      = *(Worker*) arg;
-    int     fd_acceptor = worker.pipe[1];
-    proxy_t proxy;
+    Worker      worker      = *(Worker*) arg;
+    int         fd_acceptor = worker.pipe[0];
+    proxy_t     proxy;
+    conn_list_t conn_list;
+    conn_list.session_count = 0;
 
     while(1)
     {
-        set_fds(&(worker.conn_list), fd_acceptor);
-        select (MAX_CONNS_PER_WORKER, &(worker.readfds), NULL, NULL, NULL);
+        set_fds(&conn_list, fd_acceptor);
+        select (MAX_CONNS_PER_WORKER, &(conn_list.readfds), NULL, NULL, NULL);
 
         /// Verifica si se recibio una conexion o un cliente envio datos.
-        if(FD_ISSET(fd_acceptor, &worker.readfds))
+        if(FD_ISSET(fd_acceptor, &(conn_list.readfds)))
         {
-            read(fd_acceptor, &(proxy.client_fd), sizeof(int));
-            set_conn(&(worker.conn_list), &proxy);
+            ssize_t r_bytes = read(fd_acceptor, &(proxy.client_fd), sizeof(int));
+            if(r_bytes == sizeof(int))
+                set_conn(&conn_list, &proxy);
+            /// pipe cerrado
+            else if(r_bytes == 0) { break; }
         }
         else
-            read_stream(&(worker.conn_list));
-
+            read_stream(worker.backend_list, &conn_list);
     }
     return (void*) OK;
 }
 
-void read_stream(conn_list_t* conn_list)
+void read_stream(const backend_list_t* backend_list, conn_list_t* conn_list)
 {
     bool encontrado = false;
     int  pos        = 0;
@@ -49,22 +64,23 @@ void read_stream(conn_list_t* conn_list)
             if(FD_ISSET(proxy.client_fd, &(conn_list -> readfds)))
             {
                 encontrado = true;
-                handler(conn_list, &proxy, TARGET_SERVER);
+                handler(backend_list, conn_list, &proxy, TARGET_SERVER);
             }
             if(FD_ISSET(proxy.server_fd, &(conn_list -> readfds)))
             {
                 encontrado = true;
-                handler(conn_list, &proxy, TARGET_CLIENT);
+                handler(backend_list, conn_list, &proxy, TARGET_CLIENT);
             }
         }
         else { pos ++; }
     }
 }
 
-void handler(conn_list_t* conn_list, proxy_t* proxy, Target t)
+void handler(const backend_list_t* backend_list, conn_list_t* conn_list, proxy_t* proxy, Target t)
 {
     int target_fd = (t == TARGET_SERVER) ? proxy -> server_fd : proxy -> client_fd;
     int source_fd = (t == TARGET_CLIENT) ? proxy -> server_fd : proxy -> client_fd;
+
     ssize_t bytes_read;
 
     if(proxy -> conn.state == STATE_PENDING)
@@ -77,14 +93,24 @@ void handler(conn_list_t* conn_list, proxy_t* proxy, Target t)
             return;
         }
         detection_buffer[bytes_read] = '\0';
-        proxy -> conn.protocol       = detect_protocol(detection_buffer, bytes_read);
-        proxy -> conn.state          = STATE_DETECTED;
+        proxy -> conn.protocol = detect_protocol(detection_buffer, bytes_read);
+        if(proxy -> conn.protocol == PROTO_UNKNOWN)
+        {
+            close_connection(conn_list, proxy);
+            return;
+        }
+        proxy -> conn.state = STATE_DETECTED;
     }
     if(proxy -> conn.state == STATE_DETECTED)
     {
-        backend_t backend = get_server(proxy -> conn.protocol, conn_list);
-        proxy -> conn.server_id = backend.id;
-        proxy_start(proxy, backend);
+        const backend_t* backend = get_server(backend_list, proxy -> conn.protocol);
+        if(backend == NULL)
+        {
+            close_connection(conn_list, proxy);
+            return;
+        }
+        proxy -> conn.server_id = backend -> id;
+        proxy_start(proxy, *backend);
         proxy -> conn.state = STATE_PROXYING;
     }
     if(proxy -> conn.state == STATE_PROXYING)

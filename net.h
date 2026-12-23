@@ -9,9 +9,10 @@
 #include <arpa/inet.h>
 #include <sys/select.h>
 #include <netinet/in.h>
+#include "utils.h"
 
 #define PROXY_IP    "127.0.0.1"
-#define PROXY_PORT   8080
+#define PROXY_PORT   8085
 #define BACKEND_IP  "127.0.0.1"
 #define BACKEND_PORT 8081
 
@@ -22,10 +23,9 @@
 #define LEN_BUFFER_PROXY 65536
 
 typedef struct {
-    char            ip[INET_ADDRSTRLEN];
-    int             port;
-    int             fd;
-    pthread_mutex_t mutex;
+    char ip[INET_ADDRSTRLEN];
+    int  port;
+    int  fd;
 } TcpListener;
 
 typedef enum {
@@ -50,16 +50,14 @@ typedef enum {
 typedef struct {
     unsigned char id;
     protocol_t    protocol;         /// HTTP / TLS / SSH
-    int           agent_fd;
     char          backend_ip[40];
     int           backend_port;
-    int           agent_port;
 } backend_t;
 
 typedef struct {
-    int                server_id;
-    protocol_t         protocol;
-    conn_state_t       state;
+    int          server_id;
+    protocol_t   protocol;
+    conn_state_t state;
 } conn_t;
 
 typedef struct {
@@ -70,6 +68,10 @@ typedef struct {
 
 typedef struct {
     backend_t servers[MAX_SERVERS];
+    int server_count;
+}backend_list_t;
+
+typedef struct {
     proxy_t   list[MAX_CLIENTS];
     fd_set    readfds;
     int       session_count;
@@ -82,17 +84,16 @@ typedef struct {
     double ram_usage;
 } metrics_t;
 
-int   listenTcp       (TcpListener*);
-int   connect_server  (backend_t*);
-int   set_conn        (conn_list_t*, proxy_t*);
-void  set_fds         (conn_list_t*, int);
-void  init_backend    (conn_list_t*, int);
-void  close_connection(conn_list_t*, proxy_t*);
-void  read_stream     (conn_list_t*);
-void  handler         (conn_list_t*, proxy_t*, Target);
-void* worker_loop     (void*);
+int  load_config       (const char* filename, backend_list_t* backend_list);
+int  listenTcp         (TcpListener*);
+int  connect_server    (backend_t*);
+int  set_conn          (conn_list_t*, proxy_t*);
+void set_fds           (conn_list_t*, int);
+void init_backend      (conn_list_t*, int);
+void close_connection  (conn_list_t*, proxy_t*);
+void get_remote_address(int fd, struct sockaddr_in* addr);
 
-ssize_t    recv_avaliable (int, unsigned char*, size_t, uint16_t);
-protocol_t detect_protocol(const unsigned char*, ssize_t);
-
+ssize_t          recv_avaliable (int, unsigned char*, size_t, uint16_t);
+protocol_t       detect_protocol(const unsigned char*, ssize_t);
+const backend_t* get_server     (const backend_list_t*, protocol_t);
 #endif // NET_H

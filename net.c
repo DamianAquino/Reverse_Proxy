@@ -1,6 +1,7 @@
 #include "net.h"
 #include "utils.h"
 
+/*
 void init_backend(conn_list_t* conn_list, int proxy_fd)
 {
     unsigned char server_id = 100;
@@ -10,13 +11,13 @@ void init_backend(conn_list_t* conn_list, int proxy_fd)
         backend_t* server = &(conn_list -> servers[i]);
         if((fd = connect_server(server)) != ERROR)
         {
-            server    -> agent_fd = fd;
             server    -> id = server_id;
             conn_list -> server_count ++;
             server_id ++;
         }
     }
 }
+*/
 
 int connect_server(backend_t* server)
 {
@@ -44,14 +45,15 @@ int listenTcp(TcpListener* tcpListener)
     int opt = 1;
     struct sockaddr_in address = {0};
     tcpListener -> fd = socket(AF_INET, SOCK_STREAM, 0);
+    if(tcpListener -> fd < 0) { exit(EXIT_FAILURE); }
     address.sin_family      = AF_INET;
-    address.sin_addr.s_addr = inet_addr(tcpListener -> ip); ///address.sin_addr.s_addr = INADDR_ANY;  // Aceptar conexiones de cualquier Interfaz
+    if (inet_pton(AF_INET, tcpListener->ip, &address.sin_addr) != 1)
+        exit(EXIT_FAILURE); ///address.sin_addr.s_addr = INADDR_ANY;  // Aceptar conexiones de cualquier Interfaz
     address.sin_port        = htons(tcpListener -> port);
     setsockopt(tcpListener -> fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-    setsockopt(tcpListener -> fd, SOL_SOCKET, SO_REUSEPORT, &opt, sizeof(opt));
 
-    bind(tcpListener -> fd, (struct sockaddr *)&address, sizeof(address));
-    listen(tcpListener -> fd, MAX_CLIENTS);
+    if(bind(tcpListener -> fd, (struct sockaddr *)&address, sizeof(address)) < 0) { exit(EXIT_FAILURE); }
+    if(listen(tcpListener -> fd, MAX_CLIENTS)) { exit(EXIT_FAILURE); }
 
     char message[LEN_MAX_LOG + 1];
     snprintf(message, LEN_MAX_LOG, "Server start port: %d", tcpListener -> port);
@@ -101,7 +103,8 @@ void set_fds(conn_list_t* conn_list, int fd_acceptor)
     {
         proxy_t proxy = conn_list -> list[i];
         FD_SET(proxy.client_fd, &(conn_list -> readfds));
-        FD_SET(proxy.server_fd, &(conn_list -> readfds));
+        if(proxy.conn.state == STATE_PROXYING)
+            FD_SET(proxy.server_fd, &(conn_list -> readfds));
     }
 }
 
