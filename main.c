@@ -13,7 +13,6 @@ int main(void)
     Worker workers[worker_count];
     workers_init(workers, &backend_list, worker_count);
 
-    /// Poner servidor a la escucha.
     TcpListener tcpListener = { PROXY_IP, PROXY_PORT, 0 };
     if(listenTcp(&tcpListener)) { exit(EXIT_FAILURE); }
 
